@@ -53,6 +53,8 @@ h2 small{font-size:13px;color:var(--muted);font-weight:600}
 .hero .two div{flex:1;background:rgba(255,255,255,.16);border-radius:14px;padding:10px 12px}
 .hero .two span{display:block;font-size:12px;opacity:.9}
 .hero .two b{font-size:17px}
+.hero .two div.on{background:rgba(255,255,255,.3);box-shadow:inset 0 0 0 2px rgba(255,255,255,.55)}
+#heroAll,#heroDay{cursor:pointer}
 
 .row{display:flex;align-items:center;gap:12px;padding:13px 14px;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:0}
@@ -225,9 +227,10 @@ nav button.plus{flex:none;width:58px;height:58px;margin:-22px 6px 0;border-radiu
     <div class="hero" style="margin-top:10px">
       <div class="lbl">Toplam varlık</div>
       <div class="big num" id="aTotal">0 ₺</div>
-      <div class="two"><div><span>Kâr / zarar</span><b class="num" id="aPnl">0 ₺</b></div><div><span>Bugün</span><b class="num" id="aDay">—</b></div></div>
+      <div class="two"><div id="heroAll"><span>Toplam kâr / zarar</span><b class="num" id="aPnl">0 ₺</b></div><div id="heroDay"><span>Bugün kâr / zarar</span><b class="num" id="aDay">—</b></div></div>
     </div>
     <h2>Yatırımlar <small id="pAt"></small></h2>
+    <div class="seg" id="pnlSeg"><button data-pm="all">Toplam K/Z</button><button data-pm="day">Bugün K/Z</button></div>
     <div class="card" id="assetList"></div>
     <div class="btnrow" style="margin-top:10px"><button class="btn ghost" id="refreshP">↻ Fiyatları yenile</button><button class="btn" id="addAsset">+ Varlık ekle</button></div>
     <h2>Birikim hedefleri</h2>
@@ -1032,10 +1035,15 @@ const AK = {gold:['🥇','Altın'], fx:['💵','Döviz'], stock:['📈','Hisse']
 const GOLD = [['GRAM','Gram altın'],['CEYREK','Çeyrek altın'],['YARIM','Yarım altın'],['TAM','Tam altın'],['ATA','Ata altın'],['GUMUS','Gram gümüş']];
 const FX = [['USDTRY=X','Dolar'],['EURTRY=X','Euro'],['GBPTRY=X','Sterlin'],['CHFTRY=X','İsviçre frangı']];
 const unitPrice = a => a.kind==='cash' ? 1 : a.kind==='fund' ? (a.manual||a.cost||0) : (S.prices[a.sym]?.p ?? a.cost ?? 0);
+// günlük kâr/zarar: piyasanın önceki kapanışa göre değişimi (fon/nakitte yok)
+function dayChg(a){
+  const ch=S.prices[a.sym]?.chg; if(ch==null || a.kind==='cash' || a.kind==='fund') return null;
+  const v=a.qty*unitPrice(a), base=v/(1+ch/100); return {d:v-base, base, pct:+ch};
+}
 function assetTotals(){
   let value=0, cost=0, day=0, dayBase=0;
   for(const a of S.assets){ const v=a.qty*unitPrice(a); value+=v; cost+=a.qty*(a.kind==='cash'?1:(a.cost||unitPrice(a)));
-    const ch=S.prices[a.sym]?.chg; if(ch!=null && a.kind!=='cash' && a.kind!=='fund'){ day+=v-v/(1+ch/100); dayBase+=v/(1+ch/100); } }
+    const dc=dayChg(a); if(dc){ day+=dc.d; dayBase+=dc.base; } }
   return {value, pnl:value-cost, pct:cost?(value/cost-1)*100:0, day, dayPct: dayBase?day/dayBase*100:null};
 }
 async function fetchPrices(force, silent, extra){
@@ -1055,11 +1063,14 @@ function renderAssets(){
   $('#aPnl').innerHTML=`${fmt(t.pnl,true)} <small style="font-size:12px;opacity:.9">(${t.pct>=0?'+':''}${t.pct.toFixed(1)}%)</small>`;
   $('#aDay').textContent = t.dayPct==null ? '—' : `${fmt(t.day,true)} (${t.dayPct>=0?'+':''}${t.dayPct.toFixed(2)}%)`;
   $('#pAt').textContent = S.pricesAt ? 'Fiyatlar: '+new Date(S.pricesAt).toLocaleString('tr-TR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '';
+  const dm = S.pnlMode==='day';
+  $$('#pnlSeg button').forEach(b=>b.classList.toggle('on', b.dataset.pm===(dm?'day':'all')));
+  $('#heroAll').classList.toggle('on', !dm); $('#heroDay').classList.toggle('on', dm);
   $('#assetList').innerHTML = S.assets.length ? S.assets.map(a=>{
     const up=unitPrice(a), v=a.qty*up, c=a.kind==='cash'?v:a.qty*(a.cost||up), pnl=v-c, ch=S.prices[a.sym]?.chg;
     const qtyTxt = a.kind==='cash' ? '' : `${a.qty.toLocaleString('tr-TR',{maximumFractionDigits:6})} × ${fmt(up)}`;
     return `<div class="row tap" data-asset="${a.id}"><div class="ic">${AK[a.kind][0]}</div><div class="t"><b>${esc(a.name)}</b><span>${qtyTxt}${ch!=null&&a.kind!=='cash'&&a.kind!=='fund'?` · bugün ${ch>=0?'+':''}${ch}%`:''}${a.kind==='fund'?' · fiyat elle':''}</span></div>
-      <div class="amt num">${fmt(v)}${a.kind!=='cash'?`<small class="${pnl>=0?'pos':'neg'}">${fmt(pnl,true)}</small>`:''}</div></div>`;
+      <div class="amt num">${fmt(v)}${a.kind==='cash'?'':!dm?`<small class="${pnl>=0?'pos':'neg'}">${fmt(pnl,true)}</small>`:(dc=>dc?`<small class="${dc.d>=0?'pos':'neg'}">${fmt(dc.d,true)} (${dc.pct>=0?'+':''}${dc.pct.toFixed(2)}%)</small>`:'<small>bugün —</small>')(dayChg(a))}</div></div>`;
   }).join('') : '<div class="empty">Altın, döviz, hisse, fon, kripto ya da banka hesabını ekle; güncel değeriyle toplam servetini görürsün.</div>';
   // hedefler
   $('#goalList').innerHTML = S.goals.length ? S.goals.map(g=>{
@@ -1129,6 +1140,9 @@ async function assetFormClick(e){
   S.assets.push(a); save(); closeSheet(); renderAll(); buzz(); toast(`${AK[a.kind][0]} ${a.name} eklendi`);
 }
 $('#addAsset').onclick = () => assetForm();
+const setPnl = m => { S.pnlMode=m; save(); renderAssets(); };
+$('#pnlSeg').onclick = e => { const b=e.target.closest('[data-pm]'); if(b) setPnl(b.dataset.pm); };
+$('#heroDay').onclick = () => setPnl('day'); $('#heroAll').onclick = () => setPnl('all');
 $('#refreshP').onclick = () => fetchPrices(true);
 $('#assetList').onclick = e => { const r=e.target.closest('[data-asset]'); if(r) assetForm(S.assets.find(a=>a.id===r.dataset.asset)); };
 
